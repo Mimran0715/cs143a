@@ -33,3 +33,6 @@ hw3_os/elf
 main_2.c
 hw2/**/sh_*.c
 hw2/sh 2.c
+
+# Not part of this course
+hw3_os/ads_access.py

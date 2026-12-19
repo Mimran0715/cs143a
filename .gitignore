@@ -1,0 +1,35 @@
+# macOS
+.DS_Store
+
+# Build outputs
+a.out
+*.o
+*.d
+*.dSYM/
+build/
+*.iso
+*.bin
+core.*
+serial.log
+
+# Archives (submission zips)
+*.zip
+
+# Compiled binaries
+hw1/hello
+hw3/main
+hw3_os/main
+hw3_os/elf
+
+# PDFs and screenshots
+*.pdf
+*.png
+
+# Draft / backup versions of source files
+*.copy
+*_copy*.c
+*_og.c
+*_original.c
+main_2.c
+hw2/**/sh_*.c
+hw2/sh 2.c

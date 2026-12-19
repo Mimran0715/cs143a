@@ -1,0 +1,3 @@
+args wc  2
+s[0] : wc xxx
+       2       8      34

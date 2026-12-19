@@ -1,0 +1,3 @@
+args ls > ls.txt 0
+s[0] : ls xxx
+ls.txt

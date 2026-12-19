@@ -1,0 +1,293 @@
+#include <stdlib.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <string.h>
+#include <assert.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <errno.h>
+
+#define SH_TOK_BUFSIZE 64
+#define SH_TOK_DELIM " \t\r\n\a"
+#define PIPE_DELIM "|"
+#define MAX_TOK 100
+
+char **sh_split_line(char *line, int flag)
+{
+	int bufsize = SH_TOK_BUFSIZE;
+	int position = 0;
+	char **tokens = malloc(bufsize * sizeof(char *));
+	char *token, **tokens_backup;
+
+	if (!tokens) {
+		fprintf(stderr, "sh: allocation error\n");
+		exit(EXIT_FAILURE);
+	}
+	if(flag == 0){
+		token = strtok(line, SH_TOK_DELIM);
+	}
+	else if(flag == 1){
+		token = strtok(line, PIPE_DELIM);
+	}
+	while (token != NULL) {
+		tokens[position] = token;
+		position++;
+
+		if (position >= bufsize) {
+			bufsize += SH_TOK_BUFSIZE;
+			tokens_backup = tokens;
+			tokens = realloc(tokens, bufsize * sizeof(char *));
+			if (!tokens) {
+				free(tokens_backup);
+				fprintf(stderr, "sh: allocation error\n");
+				exit(EXIT_FAILURE);
+			}
+		}
+		if(flag == 0){
+			token = strtok(NULL, SH_TOK_DELIM);
+		}
+		else if(flag == 1){
+			token = strtok(NULL, PIPE_DELIM);
+		}
+	}
+	tokens[position] = NULL;
+	return tokens;
+}
+
+char *sh_read_line(void)
+{
+	char *line = NULL;
+	size_t bufsize = 0;  // have getline allocate a buffer for us
+
+	if (getline(&line, &bufsize, stdin) == -1) {
+		if (feof(stdin))  // EOF
+		{
+			fprintf(stderr, "EOF\n");
+			exit(EXIT_SUCCESS);
+		} else {
+			fprintf(stderr, "Value of errno: %d\n", errno);
+			exit(EXIT_FAILURE);
+		}
+	}
+	return line;
+}
+
+void strip_str_end(char * s){
+	while(strlen(s) > 0 && (s[strlen(s)-1] == ' ' || s[strlen(s)-1] == '\n')){
+		s[strlen(s)-1] = '\0';
+	}
+}
+
+void strip_str_lead_copy(char * str){
+	// function is copied
+	int index, i, j;
+
+	index = 0;
+
+	/* Find last index of whitespace character */
+	while(str[index] == ' ' || str[index] == '\t' || str[index] == '\n')
+	{
+		index++;
+	}
+
+	if(index != 0)
+	{
+		/* all trailing characters to its left */
+		i = 0;
+		while(str[i + index] != '\0')
+		{
+			str[i] = str[i + index];
+			i++;
+		}
+		str[i] = '\0'; // Make sure that string is NULL terminated
+	}
+}
+//not used 
+void strip_str_lead(char * s){
+	int w_index;
+	int i;
+	while(s[i] == ' '){
+		w_index++;
+	}
+	i = 0;
+	while(s[w_index + i] != '\0')
+	{
+		s[i] = s[i + w_index];
+		i++;
+	}
+	s[i] = '\0';   
+}
+
+int sh_launch(char **args,char * line )
+{
+	pid_t child_pid; 
+	pid_t wait_result;
+	int stat_loc;
+	char* filename;
+	char *clean_args[MAX_TOK];
+	int count = 0;
+	int out_val = -1;
+	int in_val = -1;
+	char ** args2 = args;
+	int i;
+	int pipe_count= 0;
+
+	for(char* c = *args2; c; c=*++args2){
+		clean_args[count] = c;
+		if(strcmp(c, ">")==0){
+			printf("found greater than");
+			filename = *++args2;
+			printf("Filename %s\n", filename);
+			out_val = count;
+			count--;
+		}
+		else if(strcmp(c, "<")==0){
+			printf("found less than");
+			filename = *++args2;
+			printf("Filename %s\n", filename);
+			in_val = count;
+			count--;
+		}
+		else if(strcmp(c, "|")==0){
+			pipe_count++;
+		}
+		count++;
+	} // redirection
+	char **pipe_args = sh_split_line(line, 1); // ls -l, wc
+	int num_processes = 0;
+	for(char ** cpy = pipe_args; *cpy != NULL; ++cpy){
+		num_processes++;
+	}
+	int ** pipes = malloc(sizeof(int *)*(num_processes-1));
+	for(int i = 0; i < num_processes-1; i++){
+		pipes[i] = malloc(sizeof(int)*2);
+		pipe(pipes[i]);
+	}
+	printf("line 168 %d\n", num_processes);
+	for(int index = 0; index < num_processes; index++){
+		strip_str_lead_copy(pipe_args[index]);
+		strip_str_end(pipe_args[index]);
+		// pipe[index] is the child output pipe, 
+		// pipe[index-1] is the child input pipe
+		pid_t pid;
+		pid = fork();
+		if(pid == 0){ // doing child
+			int child_index = index;
+			//printf("child pipe arg %s %d\n", pipe_args[child_index], child_index);
+			//redirect input 
+			if(child_index == 0&&in_val!=-1){
+				// redirect input from file
+				printf("redirect to file - in %d %sxxx %sxxx\n", child_index, pipe_args[child_index], filename);
+				int fd2;
+				errno = 0;
+				fd2 = open(filename, O_RDONLY);
+				dup2(fd2, STDIN_FILENO);
+				close(fd2);
+
+			}
+			else if(child_index!=0){ 
+				// redirect input from child input pipe
+				printf("redirect input %d %s\n", child_index, pipe_args[child_index]);
+				dup2(pipes[child_index-1][0],STDIN_FILENO);
+				//close(STDIN_FILENO);
+			}
+
+			else{
+				printf("else #1  %d %s\n", child_index, pipe_args[child_index]);
+				// no redirection
+
+				//close(STDIN_FILENO);
+			}
+
+
+			// redirect output
+			if(child_index == num_processes - 1&&out_val!=-1){
+				//redirect output to file
+				printf("redirect to file - out %d %s\n", child_index, pipe_args[child_index]);
+				int fd1;
+				fd1 = open(filename, O_WRONLY | O_TRUNC | O_CREAT, 0700); 
+				//		S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+				dup2(fd1, STDOUT_FILENO);
+				close(fd1);
+			}
+			else if(child_index!=num_processes-1){
+				//redirect output to child output pipe
+				printf("redirect output %d %s\n", child_index, pipe_args[child_index]);
+				close(STDOUT_FILENO);
+				dup2(pipes[child_index][1], STDOUT_FILENO);
+			}
+			else{
+				printf("else #2  %d %s\n", child_index, pipe_args[child_index]);
+				//no redirection
+				//	close(STDOUT_FILENO);
+			}
+			for(int i = 0; i < num_processes-1; i++){
+				close(pipes[i][0]);
+				close(pipes[i][1]);
+			}
+			char * ltptr = strchr(pipe_args[child_index], '<');
+			if(ltptr != NULL){
+				*ltptr = '\0';
+			}
+			char * gtptr = strchr(pipe_args[child_index], '>');
+			if(gtptr != NULL){
+				*gtptr = '\0';
+			}
+			printf("args %s %d\n", pipe_args[child_index], child_index);
+			char ** s = sh_split_line(pipe_args[child_index],0);
+			printf("s[0] : %s xxx\n", s[0]);
+			errno = 0;
+			execvp(s[0], s); 
+		} // if child 
+		printf("pipe arg %s %d\n", pipe_args[index], pid);
+		//close(STDIN_FILENO);
+		//parent code
+	}// for loop 
+	// this part of the program is for exec of basic cmds and redirect operators
+	for(int i = 0; i < num_processes-1;i++){
+		//close pipes
+		close(pipes[i][0]);
+		close(pipes[i][1]);
+	}
+	for(int i = 0; i < num_processes;i++){
+		wait_result = waitpid(-1, NULL, WUNTRACED);
+		printf("### Parent ###\nCurrent PID: %d and Child PID: %d\n", getpid(), wait_result);
+	}
+	return 0;
+}
+
+int sh_execute(char **args, char * line)
+{
+	if (args[0] == NULL) {
+		return 1;  // An empty command was entered.
+	}
+	return sh_launch(args, line);   // launch
+}
+
+void sh_loop(void)
+{
+	char *line;
+	char **args;
+	int status;
+	do {
+		printf("143A$ ");
+		line = sh_read_line();
+		char * line1 = malloc(strlen(line) + 1); 
+		strcpy(line1, line);
+		args = sh_split_line(line, 0);
+		status = sh_execute(args, line1);
+
+		free(line1);
+		free(line);
+		free(args);
+	} while (status);
+}
+
+int main(int argc, char **argv)
+{
+	sh_loop();
+	return EXIT_SUCCESS;
+}
+
